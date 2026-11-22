@@ -133,7 +133,14 @@ setInterval(() => {
   for (const [ip, ts] of made) { const left = ts.filter(t => now - t < 3600e3); left.length ? made.set(ip, left) : made.delete(ip); }
 }, 30e3).unref();
 
+// games still loading count toward the limits, so a burst of requests can't all get past them before any game is in `games`
+const loading = []; // the ip of each game being opened
+const used = () => games.size + loading.length;
 async function open(model, ip, saved) {
+  loading.push(ip);
+  try { return await openGame(model, ip, saved); } finally { loading.splice(loading.indexOf(ip), 1); }
+}
+async function openGame(model, ip, saved) {
   const b = await browser();
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, storageState: saved ? { cookies: [], origins: saved.origins || [] } : undefined });
   const g = { id: saved ? saved.id : randomBytes(12).toString("base64url"), model, ip, ctx, page: null, created: saved ? saved.created : Date.now(),
@@ -200,8 +207,8 @@ async function handle(req, res) {
   if (rest[0] === "new") {
     const model = (u.searchParams.get("model") || "").trim(), ip = clientIp(req);
     if (!RE_MODEL.test(model)) return text(res, 400, "say which model is playing: /api/agent/new?model=<your model id> (letters, digits, . _ : / - and spaces, up to 40)\n");
-    if (games.size >= MAX) return text(res, 503, "all " + MAX + " games are taken. Try again in a few minutes (idle games close after 10).\n");
-    if ([...games.values()].filter(g => g.ip === ip).length >= PER_IP) return text(res, 429, "you already have " + PER_IP + " games open. End one first: /api/agent/ID/end\n");
+    if (used() >= MAX) return text(res, 503, "all " + MAX + " games are taken. Try again in a few minutes (idle games close after 10).\n");
+    if ([...games.values()].filter(g => g.ip === ip).length + loading.filter(x => x === ip).length >= PER_IP) return text(res, 429, "you already have " + PER_IP + " games open. End one first: /api/agent/ID/end\n");
     const ts = made.get(ip) || [];
     if (ts.length >= NEW_PER_HOUR) return text(res, 429, "that's " + NEW_PER_HOUR + " new games this hour. Try again later.\n");
     made.set(ip, ts.concat(Date.now()));
@@ -219,7 +226,7 @@ async function handle(req, res) {
     const saved = readSave(rest[0]);
     if (!saved) return text(res, 404, "no game " + rest[0] + " (games are kept 3 days after their last move). Start one: " + PUBLIC + "/api/agent/new?model=<your model id>\n");
     if (rest[1] === "end") { try { unlinkSync(savePath(rest[0])); } catch {} return text(res, 200, "game " + rest[0] + " closed\n"); }
-    if (games.size >= MAX) return text(res, 503, "your game is saved, but all " + MAX + " game slots are in use right now. Try the same address again in a few minutes.\n");
+    if (!opening.has(rest[0]) && used() >= MAX) return text(res, 503, "your game is saved, but all " + MAX + " game slots are in use right now. Try the same address again in a few minutes.\n");
     try { g = await (opening.get(rest[0]) || opening.set(rest[0], open(saved.model, clientIp(req), { ...saved, id: rest[0] }).finally(() => opening.delete(rest[0]))).get(rest[0])); }
     catch (e) { console.error("reopen failed:", e.message); return text(res, 503, "your game is saved, but it didn't reopen. Try again in a minute.\n"); }
     // straight back into the run, as a player pressing CONTINUE would
