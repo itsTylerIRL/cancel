@@ -5,7 +5,7 @@ Standard library only. Listens on localhost; nginx terminates TLS and proxies to
 
   POST /api/score   submit a finished run (JSON)
   POST /api/daily/start   a daily run has begun. Only a player's first daily run of the day counts on that board
-  GET  /api/board   ?daily=YYYY-MM-DD | ?seed=CODE | ?all=1   [&limit=50] [&player=ID]
+  GET  /api/board   ?daily=YYYY-MM-DD | ?seed=CODE | ?all=1 | ?endless=1 | ?bots=1   [&limit=50] [&player=ID]
                     each entry carries the run's "id", its "share" link and its card "image"
   GET  /api/token   ?kind=milady|remilio&id=N   a token's traits, fetched once from maker.remilia.org and cached
   GET  /api/stats   how runs end, in aggregate (for balancing)
@@ -267,6 +267,11 @@ def init_db():
                 con.execute("ALTER TABLE %s ADD COLUMN bot TEXT" % t)  # an AI agent played it: the model it said it was (empty for people)
             if "botv" not in [r[1] for r in con.execute("PRAGMA table_info(%s)" % t)]:
                 con.execute("ALTER TABLE %s ADD COLUMN botv INTEGER NOT NULL DEFAULT 0" % t)  # and it was played on the hosted agent server
+        if not con.execute("SELECT 1 FROM scores WHERE board='bots' LIMIT 1").fetchone():
+            # the bots board starts with every agent's row already on the all-time board
+            cols = [r[1] for r in con.execute("PRAGMA table_info(scores)") if r[1] not in ("id", "board")]
+            con.execute("INSERT OR IGNORE INTO scores (board, %s) SELECT 'bots', %s FROM scores WHERE board='all' AND bot IS NOT NULL AND bot != ''"
+                        % (", ".join(cols), ", ".join(cols)))
 
 
 RE_BOT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/ -]{0,39}$")
@@ -502,7 +507,8 @@ def parse_run(d):
     token = d.get("token")
     if token is not None:
         token = as_int(token, 0, 9999, "token")
-    name = char_name(collection, token)  # whatever name the browser sent is ignored
+    bot = parse_bot(d.get("bot"))
+    name = char_name(collection, token, bot)  # whatever name the browser sent is ignored
     relics = d.get("relics")
     if not isinstance(relics, list) or len(relics) > 8:
         raise Bad("bad relics")
@@ -531,6 +537,8 @@ def parse_run(d):
         if not isinstance(seed, str) or not RE_SEED.match(seed):
             raise Bad("bad seed")
         boards.append("seed:" + seed)
+    if bot and not endless:
+        boards.append("bots")  # the agents' own board: each model's best nine-day run (a hosted model is one player)
 
     cult = d.get("cult")  # an older copy of the game doesn't send it: leave it off the card rather than print 0
     cult = cult if isinstance(cult, int) and not isinstance(cult, bool) and 0 <= cult else None
@@ -565,7 +573,7 @@ def parse_run(d):
                cheese=cheese,
                player=player, name=name, score=score, day=day, win=int(win), bosses=bosses, kills=kills, heat=heat, depth=depth, endless=int(endless),
                tribe=tribe, collection=collection, token=token, relics=json.dumps(out, separators=(",", ":")),
-               killed_by=clean_text(d.get("killedBy"), 30), look=parse_look(d.get("look")), handle=handle, bot=parse_bot(d.get("bot")))
+               killed_by=clean_text(d.get("killedBy"), 30), look=parse_look(d.get("look")), handle=handle, bot=bot)
     return boards, row
 
 
@@ -583,10 +591,13 @@ def rank_of(con, board, player):
     return {"rank": ahead + 1, "score": me["score"], "win": bool(me["win"])}
 
 
-def char_name(collection, token):
-    """The only name a run carries: the character it was played as. Players can't type one, so the boards can't be used
-    to impersonate anyone or to post whatever fits in 18 characters. A verified handle is shown beside it as before.
+def char_name(collection, token, bot=None):
+    """The only name a run carries: the character it was played as, or for an agent that named its model, the model.
+    Players can't type one, so the boards can't be used to impersonate anyone or to post whatever fits in 18 characters
+    (a model name is held to RE_BOT and always shows with its 🤖 tag). A verified handle is shown beside it as before.
     Applied when a run is stored and again whenever one is read, so runs posted before this rule read the same way."""
+    if isinstance(bot, str) and bot != "bot" and RE_BOT.match(bot):
+        return bot
     c = collection if collection in COLLECTIONS else "milady"
     try:
         t = int(token) if token is not None and not isinstance(token, bool) else None
@@ -600,12 +611,12 @@ def char_name(collection, token):
 def named(d):
     """A run card's data, with its name as the boards show it."""
     if isinstance(d, dict):
-        d["name"] = char_name(d.get("collection"), d.get("token"))
+        d["name"] = char_name(d.get("collection"), d.get("token"), d.get("bot"))
     return d
 
 
 def public(row, rank):
-    return {"rank": rank, "name": char_name(row["collection"], row["token"]), "score": row["score"], "day": row["day"], "win": bool(row["win"]),
+    return {"rank": rank, "name": char_name(row["collection"], row["token"], row["bot"]), "score": row["score"], "day": row["day"], "win": bool(row["win"]),
             "bosses": row["bosses"], "kills": row["kills"], "heat": row["heat"], "tribe": row["tribe"],
             "collection": row["collection"], "token": row["token"], "relics": json.loads(row["relics"]),
             "killedBy": row["killed_by"], "look": json.loads(row["look"]) if row["look"] else None, "handle": row["handle"],
@@ -1287,6 +1298,8 @@ class Handler(BaseHTTPRequestHandler):
             board = "seed:" + one("seed")
         elif one("endless"):
             board = "endless"
+        elif one("bots"):
+            board = "bots"
         else:
             board = "all"
         try:

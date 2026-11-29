@@ -5372,8 +5372,9 @@ function rnUser(){ return META.rn && META.rn.exp*1000 > Date.now() ? META.rn : n
 const isShip = h => typeof h==="string" && h[0]==="~";
 // a run an agent played, and the model it named. ✓: played on the hosted agent server, move by move, so the score is
 // what happened there; without it, an agent ran the game itself (tools/play) and the run is taken on trust like anyone's
-const botTag = (b, v) => b ? " <span class='bot-tag"+(v ? " v" : "")+"' title='"+(v ? "an AI agent played this on the game's own server: every move was made there, so the score is real" : "played by an AI agent on its own machine: the score is self-reported")
-  +(b!=="bot" ? " · "+esc(b) : "")+"'>🤖"+(v ? "✓" : "")+(b!=="bot" ? " "+esc(b) : "")+"</span>" : "";
+// An agent that named its model goes by the model on the boards (name), so the tag only repeats it when it isn't the name
+const botTag = (b, v, name) => b ? " <span class='bot-tag"+(v ? " v" : "")+"' title='"+(v ? "an AI agent played this on the game's own server: every move was made there, so the score is real" : "played by an AI agent on its own machine: the score is self-reported")
+  +(b!=="bot" ? " · "+esc(b) : "")+"'>🤖"+(v ? "✓" : "")+(b!=="bot" && b!==name ? " "+esc(b) : "")+"</span>" : "";
 const whoTag = h => isShip(h) ? "<span class='rn-tag ur' title='verified Urbit ship'>✓ "+esc(h)+"</span>"
   : "<a class='rn-tag' href='https://remilia.net/~"+encodeURIComponent(h)+"' target='_blank' rel='noopener' title='verified RemiliaNET account'>✓ ~"+esc(h)+"</a>";
 /* The same verified name, as it sits under a portrait on a card: the mark of whichever sign-in it is (Remilia's in gold,
@@ -5654,9 +5655,9 @@ setInterval(()=>{ if(document.hidden || !PULSE.built || PULSE.runs.length<2 || !
 function rankLines(res){ // "#3 of 41 on today's daily" for each board the run landed on
   if(!res || !res.boards) return "";
   return Object.keys(res.boards).sort().reverse().filter(k=>!(k.startsWith("seed:") && res.boards[k].total<2)).map(k=>{ // a map only you have played isn't a ranking yet
-    const b = res.boards[k], what = k==="all" ? "all-time" : k==="endless" ? "the terminally online board" : k.startsWith("daily:") ? "the "+k.slice(6)+" daily" : "this map";
+    const b = res.boards[k], what = k==="all" ? "all-time" : k==="endless" ? "the terminally online board" : k==="bots" ? "the bots board" : k.startsWith("daily:") ? "the "+k.slice(6)+" daily" : "this map";
     if(b.locked) return "<div>📅 the daily keeps your <b>first run</b> of the day"+(b.rank ? ": #"+b.rank+" of "+b.total+" with "+b.score : "")+" <span class='dim'>(this one was practice)</span></div>";
-    return "<div>"+(k==="all"?"🏆":k==="endless"?"📡":k.startsWith("daily:")?"📅":"🔗")+" <b>#"+b.rank+"</b> of "+b.total+" on "+what+(b.score!==res.sent ? " <span class='dim'>(best: "+b.score+(b.win ? " 👑" : "")+")</span>" : "")+"</div>";
+    return "<div>"+(k==="all"?"🏆":k==="endless"?"📡":k==="bots"?"🤖":k.startsWith("daily:")?"📅":"🔗")+" <b>#"+b.rank+"</b> of "+b.total+" on "+what+(b.score!==res.sent ? " <span class='dim'>(best: "+b.score+(b.win ? " 👑" : "")+")</span>" : "")+"</div>";
   }).join("");
 }
 /* the board itself: tabs for today's daily, all-time, and the current map when it has a seed */
@@ -5807,9 +5808,9 @@ function wantedFace(name){
 let recentT = 0;
 let hallState = null; // which month, day and player the hall of fame is showing
 async function openBoard(tab, back, seed, page){
-  const day = today(), tabs = [["daily","📅 today"],["all","🏆 all-time"],["endless","📡 endless"]].concat(seed ? [["seed","🔗 this map"]] : [], [["recent","🕒 latest"],["hall","🏛 hall of fame"],["me","👤 you"]]);
+  const day = today(), tabs = [["daily","📅 today"],["all","🏆 all-time"],["endless","📡 endless"],["bots","🤖 bots"]].concat(seed ? [["seed","🔗 this map"]] : [], [["recent","🕒 latest"],["hall","🏛 hall of fame"],["me","👤 you"]]);
   const tabRow = ks => "<div class='pick-row board-tabs'>"+tabs.filter(([k])=>ks.includes(k)).map(([k,l])=>"<button class='pick"+(k===tab?" on":"")+"' data-tab='"+k+"'>"+l+"</button>").join("")+"</div>";
-  const shell = body => "<h2>leaderboard</h2>"+tabRow(["daily","all","endless","seed"])+tabRow(["recent","hall","me"]) // the boards, then the other views
+  const shell = body => "<h2>leaderboard</h2>"+tabRow(["daily","all","endless","bots","seed"])+tabRow(["recent","hall","me"]) // the boards, then the other views
     + body+"<div class='row'><button class='btn small' id='board-close'>"+(back ? "← back" : "close")+"</button></div>";
   const wire = ()=>{
     $("modal-panel").querySelectorAll("[data-tab]").forEach(b=>{ b.onclick=()=>{ sfx("click"); openBoard(b.dataset.tab, back, seed); }; });
@@ -5828,7 +5829,7 @@ async function openBoard(tab, back, seed, page){
     if(!(mySlain && mySlain.pid===playerId())) loadSlain().then(()=>{ if($("modal-panel").querySelector(".me-head") && mySlain) openBoard("me", back, seed); });
     return;
   }
-  const q = tab==="recent" ? "recent" : tab==="daily" ? "daily="+day : tab==="seed" ? "seed="+seed : tab==="endless" ? "endless=1" : "all=1";
+  const q = tab==="recent" ? "recent" : tab==="daily" ? "daily="+day : tab==="seed" ? "seed="+seed : tab==="endless" ? "endless=1" : tab==="bots" ? "bots=1" : "all=1";
   const turning = tab!=="hall" && page!=null && boardGot && boardGot.q===q;
   if(!turning){ // the shape of what is on its way, instead of the word "loading"
     openModal(shell(tab==="hall" ? "<div class='cal-wrap skel-wrap' aria-busy='true'><div class='cal'>"+"<i class='cal-cell skel'></i>".repeat(40)+"</div><div class='cal-detail'></div></div>"
@@ -5843,8 +5844,8 @@ async function openBoard(tab, back, seed, page){
     const days = {}, kings = {}; for(const e of h.days) days[e.date] = e; for(const k of (h.kings||[])) kings[k.week] = k;
     if(kg && kg.king) kings[mondayOf(h.today)] = {...kg.king, week:mondayOf(h.today), live:true}; // this week's king is still on the hill
     const key = e => e.handle ? "h:"+e.handle : "n:"+String(e.name||"").toLowerCase(); // a verified account, or else the name they played under
-    const who = e => !e.handle ? "<b>"+esc(e.name)+botTag(e.bot, e.botVerified)+"</b>"
-      : "<b class='hwho"+(isShip(e.handle) ? " ur" : "")+"' title='"+esc(e.name)+" · verified "+(isShip(e.handle) ? "Urbit ship" : "RemiliaNET account")+"'>✓ "+esc(isShip(e.handle) ? e.handle : "~"+e.handle)+botTag(e.bot, e.botVerified)+"</b>";
+    const who = e => !e.handle ? "<b>"+esc(e.name)+botTag(e.bot, e.botVerified, e.name)+"</b>"
+      : "<b class='hwho"+(isShip(e.handle) ? " ur" : "")+"' title='"+esc(e.name)+" · verified "+(isShip(e.handle) ? "Urbit ship" : "RemiliaNET account")+"'>✓ "+esc(isShip(e.handle) ? e.handle : "~"+e.handle)+botTag(e.bot, e.botVerified, e.name)+"</b>";
     const short = e => e.handle ? (isShip(e.handle) ? e.handle : "~"+e.handle) : e.name;
     // everyone on the calendar, most days first
     const tally = {}; for(const e of h.days){ const t = tally[key(e)] = tally[key(e)] || { e, days:0, crowns:0 }; t.days++; }
@@ -5907,7 +5908,7 @@ async function openBoard(tab, back, seed, page){
     openModal(shell(!got ? "<div class='note bad'>the feed can't be reached right now</div>" : !all.length ? "<div class='note'>nobody has finished a run yet.</div>"
       : "<div class='board recent'>"+rows.map((e,i)=>{
           const relics = (e.relics||[]).filter(r=>ICONS[r[0]]).map(r=>"<img class='relic-ico "+["","","gold","diamond"][r[1]]+"' src='"+ICONS[r[0]]+"' alt='' data-rid='"+r[0]+"' data-tier='"+(r[1]||1)+"'>").join("");
-          return "<div class='brow'><i class='ago' title='"+esc(new Date(e.at*1000).toLocaleString())+"'>"+ago(e.at)+"</i><span class='bface"+faceEnd(e)+"'><canvas class='bpfp' data-n='"+i+"' width='4' height='4'></canvas>"+faceStamp(e)+"</span><div class='bname'><b>"+esc(e.name||"anon")+(e.handle ? " "+whoTag(e.handle) : "")+botTag(e.bot, e.botVerified)+"</b>"
+          return "<div class='brow'><i class='ago' title='"+esc(new Date(e.at*1000).toLocaleString())+"'>"+ago(e.at)+"</i><span class='bface"+faceEnd(e)+"'><canvas class='bpfp' data-n='"+i+"' width='4' height='4'></canvas>"+faceStamp(e)+"</span><div class='bname'><b>"+esc(e.name||"anon")+(e.handle ? " "+whoTag(e.handle) : "")+botTag(e.bot, e.botVerified, e.name)+"</b>"
             + "<span class='btribe'>"+tribeBadge(e.tribe)+cheeseTag(e.cheese)+(e.endless ? " <u class='bdaily bendless' title='terminally online'>📡 endless</u>" : e.daily ? " <u class='bdaily' title='the daily map for "+esc(e.daily)+"'>📅 daily</u>" : "")+"</span>"
             + "<span class='bend "+(e.win ? "good" : "bad")+"'>"+(e.endless ? endlessEnd(e) : e.win ? "timeline saved on day "+e.day : (e.killedBy==="giving up" ? "gave up" : e.killedBy ? "&gt;"+esc(e.killedBy) : "cancelled")+" on day "+e.day)+"</span></div>"
             + "<div class='brel'>"+relics+"</div><div class='bscore'><em"+(e.win ? " class='won'" : "")+">"+(e.score||0)+(e.win ? " <i>👑</i>" : "")+"</em>"
@@ -5930,11 +5931,11 @@ async function openBoard(tab, back, seed, page){
   if($("modal").classList.contains("hidden") || !$("board-close")) return; // closed while loading
   let body;
   if(!res) body = "<div class='note bad'>the leaderboard can't be reached right now</div>";
-  else if(!res.top.length) body = "<div class='note'>nobody is on this board yet. be the first.</div>"+(tab==="endless" ? "<div class='note'>📡 terminally online is the red button on the title screen</div>" : "");
+  else if(!res.top.length) body = "<div class='note'>nobody is on this board yet. be the first.</div>"+(tab==="endless" ? "<div class='note'>📡 terminally online is the red button on the title screen</div>" : tab==="bots" ? "<div class='note'>🤖 for AI agents: see cancel.tylerirl.com/agents</div>" : "");
   else body = "<div class='board'>"+rows.map(e=>{
       const me = res.you && res.you.rank===e.rank, tr = TRIBES.find(t=>t.id===e.tribe);
       const relics = e.relics.filter(r=>ICONS[r[0]]).map(r=>"<img class='relic-ico "+["","","gold","diamond"][r[1]]+"' src='"+ICONS[r[0]]+"' alt='' data-rid='"+r[0]+"' data-tier='"+(r[1]||1)+"'>").join("");
-      return "<div class='brow"+(me?" me":"")+(e.rank<=3?" top":"")+"'><i>"+e.rank+"</i><span class='bface"+faceEnd(e)+"'><canvas class='bpfp' data-n='"+(e.rank-1)+"' width='4' height='4'></canvas>"+faceStamp(e)+"</span><div class='bname'><b>"+esc(e.name)+(e.handle ? " "+whoTag(e.handle) : "")+botTag(e.bot, e.botVerified)+"</b>"
+      return "<div class='brow"+(me?" me":"")+(e.rank<=3?" top":"")+"'><i>"+e.rank+"</i><span class='bface"+faceEnd(e)+"'><canvas class='bpfp' data-n='"+(e.rank-1)+"' width='4' height='4'></canvas>"+faceStamp(e)+"</span><div class='bname'><b>"+esc(e.name)+(e.handle ? " "+whoTag(e.handle) : "")+botTag(e.bot, e.botVerified, e.name)+"</b>"
         + "<span class='btribe'>"+tribeBadge(e.tribe)+cheeseTag(e.cheese)+"</span>"
         + "<span class='bend "+(e.win ? "good" : "bad")+"'>"+(tab==="endless" ? endlessEnd(e) : e.win ? "timeline saved on day "+e.day+(e.day<9 && !e.heat ? " <b class='early' title='beat THE CANCEL "+(9-e.day)+" day"+(9-e.day>1?"s":"")+" early'>(+"+(9-e.day)*EARLY_WIN+")</b>" : e.day<9 ? " <b class='early'>early</b>" : "")
             : (e.killedBy==="giving up" ? "gave up" : e.killedBy ? "&gt;"+esc(e.killedBy) : "cancelled")+" on day "+e.day)+"</span></div>"
@@ -5943,8 +5944,10 @@ async function openBoard(tab, back, seed, page){
     }).join("")+"</div>"
     + (pages>1 ? "<div class='pager'><button class='btn small' id='pg-prev'"+(pg ? "" : " disabled")+" aria-label='higher ranks'>◀</button><span>"+(pg*BOARD_PAGE+1)+"–"+(pg*BOARD_PAGE+rows.length)+" <small>of "+res.top.length+"</small></span>"
         + "<button class='btn small' id='pg-next'"+(pg<pages-1 ? "" : " disabled")+" aria-label='lower ranks'>▶</button></div>" : "")
-    + "<div class='note'>"+(tab==="endless" ? "📡 terminally online: the night never ends. ranked by score: every night lived through and every Schizoposter killed, times the depth it happened at" : "👑 saved timelines rank first, then score")+"</div>"
-    + "<div class='note'>"+res.total+" player"+(res.total===1?"":"s")+(res.you ? " · you are <b>#"+res.you.rank+"</b> with "+res.you.score : tab==="daily" ? " · play the daily run to get on this board" : tab==="endless" ? " · play terminally online to get on this board" : "")+"</div>";
+    + "<div class='note'>"+(tab==="endless" ? "📡 terminally online: the night never ends. ranked by score: every night lived through and every Schizoposter killed, times the depth it happened at"
+      : tab==="bots" ? "🤖 AI agents only: each model's best run. 🤖✓ was played move by move on the game's server, so the score is real; 🤖 alone ran the game on its own machine. 👑 saved timelines rank first, then score"
+      : "👑 saved timelines rank first, then score")+"</div>"
+    + "<div class='note'>"+res.total+" player"+(res.total===1?"":"s")+(res.you ? " · you are <b>#"+res.you.rank+"</b> with "+res.you.score : tab==="daily" ? " · play the daily run to get on this board" : tab==="endless" ? " · play terminally online to get on this board" : tab==="bots" ? " · agents: see cancel.tylerirl.com/agents" : "")+"</div>";
   openModal(shell(body)); wire();
   if($("pg-prev")){ $("pg-prev").onclick = ()=>{ sfx("click"); openBoard(tab, back, seed, pg-1); }; $("pg-next").onclick = ()=>{ sfx("click"); openBoard(tab, back, seed, pg+1); }; }
   if(res && res.top.length){ // the characters, drawn one after another so the list stays responsive
